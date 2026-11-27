@@ -1,0 +1,146 @@
+name: Build Rosemary Kernel (4.19 A17)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build"
+        required: true
+        default: "24.0-lineage"
+      defconfig:
+        description: "Kernel defconfig"
+        required: true
+        default: "rosemary_defconfig"
+      enable_ksu:
+        description: "Enable ReSukiSU (KernelSU)"
+        type: boolean
+        required: true
+        default: false
+      localversion:
+        description: "Kernel LOCALVERSION suffix"
+        required: true
+        default: "-Rosemary-A17"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Maximize runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git \
+            kmod libelf-dev libssl-dev lld python3 python-is-python3 \
+            tar unzip wget xz-utils zip zstd binutils-aarch64-linux-gnu
+
+      - name: Download ZyC Clang toolchain
+        run: |
+          mkdir -p "$HOME/clang"
+          CLANG_URL=$(curl -s https://api.github.com/repos/ZyCromerZ/Clang/releases/latest | grep "browser_download_url" | grep "\.tar\.gz" | head -n 1 | cut -d '"' -f 4)
+          echo "Downloading Clang: $CLANG_URL"
+          curl -L "$CLANG_URL" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C "$HOME/clang"
+          rm -f clang.tar.gz
+          "$HOME/clang/bin/clang" --version
+
+      - name: Setup KernelSU (optional)
+        run: |
+          if [ "${{ inputs.enable_ksu }}" = "true" ]; then
+            curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s builtin
+          else
+            echo "KernelSU disabled; removing CONFIG_KSU from defconfig if drivers/kernelsu is absent"
+            if [ ! -d drivers/kernelsu ]; then
+              sed -i 's/^CONFIG_KSU=.*/# CONFIG_KSU is not set/' "arch/arm64/configs/${{ inputs.defconfig }}"
+              sed -i 's/^CONFIG_KSU_MANUAL_HOOK=.*/# CONFIG_KSU_MANUAL_HOOK is not set/' "arch/arm64/configs/${{ inputs.defconfig }}"
+            fi
+          fi
+
+      - name: Configure and compile kernel (Image.gz-dtb)
+        env:
+          PATH: "${{ env.HOME }}/clang/bin:${{ env.PATH }}"
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_BUILD_USER=Rosemary
+          export KBUILD_BUILD_HOST=GitHubActions
+
+          mkdir -p out
+          make O=out ARCH=arm64 \
+            CC=clang LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            "${{ inputs.defconfig }}"
+
+          ./scripts/config --file out/.config \
+            --set-str CONFIG_LOCALVERSION "${{ inputs.localversion }}"
+
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            olddefconfig
+
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            Image.gz-dtb
+
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Package AnyKernel3 flashable ZIP
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/ramdisk AnyKernel3/patch
+          cat << 'EOF' > AnyKernel3/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          properties() { '
+          kernel.string=Rosemary 4.19 A17 Kernel
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=rosemary
+          device.name2=rosemary_p
+          device.name3=maltose
+          device.name4=secret
+          supported.versions=
+          supported.patchlevels=
+          '; }
+
+          block=/dev/block/by-name/boot;
+          is_slot_device=1;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
+          DATE_STR=$(date +%Y%m%d-%H%M)
+          ZIP_NAME="Rosemary-4.19-A17-${DATE_STR}.zip"
+          (cd AnyKernel3 && zip -r9 "../${ZIP_NAME}" . -x '*.git*')
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload AnyKernel3 ZIP & Image.gz-dtb
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosemary-kernel-${{ github.run_number }}
+          path: |
+            ${{ env.ZIP_NAME }}
+            out/arch/arm64/boot/Image.gz-dtb
+          retention-days: 14
