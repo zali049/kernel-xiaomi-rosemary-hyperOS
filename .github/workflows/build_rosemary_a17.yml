@@ -17,9 +17,9 @@ on:
         required: true
         default: false
       localversion:
-        description: "Kernel LOCALVERSION suffix"
+        description: "Kernel name prefix (outputs -<prefix>_<build>_<date>)"
         required: true
-        default: "-Rosemary-A17"
+        default: "hyperkernel"
 
 jobs:
   build:
@@ -69,12 +69,22 @@ jobs:
           fi
 
       - name: Configure and compile kernel (Image.gz-dtb)
+        id: build
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=Rosemary
           export KBUILD_BUILD_HOST=GitHubActions
+
+          BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
+          DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
+          RAW_NAME="${{ inputs.localversion }}"
+          CLEAN_NAME="${RAW_NAME#-}"
+          BASE_NAME="${CLEAN_NAME}_${BUILD_NUM}_${DATE_STR}"
+          FULL_LOCALVERSION="-${BASE_NAME}"
+          echo "Kernel LOCALVERSION: ${FULL_LOCALVERSION}"
+          echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
 
           mkdir -p out
           make O=out ARCH=arm64 \
@@ -83,7 +93,8 @@ jobs:
             "${{ inputs.defconfig }}"
 
           ./scripts/config --file out/.config \
-            --set-str CONFIG_LOCALVERSION "${{ inputs.localversion }}"
+            --set-str CONFIG_LOCALVERSION "${FULL_LOCALVERSION}" \
+            --disable CONFIG_LOCALVERSION_AUTO
 
           make -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang LLVM=1 LLVM_IAS=1 \
@@ -100,12 +111,14 @@ jobs:
       - name: Package AnyKernel3 flashable ZIP
         id: package
         run: |
+          BASE_NAME="${{ steps.build.outputs.base_name }}"
+          ZIP_NAME="${BASE_NAME}.zip"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/ramdisk AnyKernel3/patch
-          cat << 'EOF' > AnyKernel3/anykernel.sh
+          cat << EOF > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           properties() { '
-          kernel.string=W4xOne HyperOS4 Rosemary Kernel
+          kernel.string=${BASE_NAME} Rosemary
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -131,10 +144,6 @@ jobs:
           EOF
 
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
-          BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
-          DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
-          BASE_NAME="W4xOne_HyperOS4_rosemary_${BUILD_NUM}_${DATE_STR}"
-          ZIP_NAME="${BASE_NAME}.zip"
           (cd AnyKernel3 && zip -r9 "../${ZIP_NAME}" . -x '*.git*')
           echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
           echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
@@ -142,7 +151,7 @@ jobs:
       - name: Upload AnyKernel3 ZIP & Image.gz-dtb
         uses: actions/upload-artifact@v6
         with:
-          name: artifact_${{ steps.package.outputs.base_name }}
+          name: ${{ steps.package.outputs.base_name }}
           path: |
             ${{ steps.package.outputs.zip_name }}
             out/arch/arm64/boot/Image.gz-dtb

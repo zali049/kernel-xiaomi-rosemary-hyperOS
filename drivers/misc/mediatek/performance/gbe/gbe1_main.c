@@ -41,7 +41,7 @@ struct GBE_NOTIFIER_PUSH_TAG {
 static DEFINE_MUTEX(gbe_list_lock);
 static DEFINE_MUTEX(gbe_enable1_lock);
 static struct workqueue_struct *g_psNotifyWorkQueue;
-static int gbe_enable;
+static int gbe_enable = 1;
 
 /* TODO: event register & dispatch */
 int gbe_is_enable(void)
@@ -244,6 +244,13 @@ void gbe_notify_fstb_poll(struct hlist_head *list)
 		return;
 	}
 
+	mutex_lock(&gbe_list_lock);
+	if (hlist_empty(&gbe_boost_list)) {
+		mutex_unlock(&gbe_list_lock);
+		gbe_boost(KIR_GBE1, 0);
+		kfree(vpPush);
+		return;
+	}
 
 	hlist_for_each_entry(fstb_iter, list, hlist) {
 
@@ -254,6 +261,7 @@ void gbe_notify_fstb_poll(struct hlist_head *list)
 			hlist_add_head(&gbe_iter->hlist, &gbe_fstb_tid_list);
 		}
 	}
+	mutex_unlock(&gbe_list_lock);
 
 	vpPush->ePushType = GBE_NOTIFIER_RTID;
 	vpPush->list = &gbe_fstb_tid_list;

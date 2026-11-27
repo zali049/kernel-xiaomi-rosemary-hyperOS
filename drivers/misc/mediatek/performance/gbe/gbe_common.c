@@ -19,6 +19,7 @@
 #include <linux/proc_fs.h>
 #include "cpu_ctrl.h"
 #include "eas_ctrl.h"
+#include "topo_ctrl.h"
 
 #include <linux/workqueue.h>
 #include <linux/unistd.h>
@@ -27,6 +28,7 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/pm_qos.h>
+#include <linux/soc/mediatek/mtk-pm-qos.h>
 #include "gbe_common.h"
 #include "gbe1.h"
 #include "gbe2.h"
@@ -105,22 +107,72 @@ struct k_list {
 	int gbe2pwr_value1;
 	int gbe2pwr_value2;
 };
+#define GBE_MAX_PENDING_CMDS 64
+#define GBE_BOOST_L_MIN_KHZ 1600000
+#define GBE_BOOST_B_MIN_KHZ 1800000
+
 static LIST_HEAD(head);
 static int condition_get_cmd;
+static int gbe_pwr_cmd_cnt;
+static atomic_t gbe_pwr_consumer = ATOMIC_INIT(0);
+static struct mtk_pm_qos_request gbe_dram_req;
 static DEFINE_MUTEX(gbe2pwr_lock);
 static DECLARE_WAIT_QUEUE_HEAD(pwr_queue);
+
+static void gbe_apply_kernel_boost(int boost_final)
+{
+	int i;
+	int nr_clus = topo_ctrl_get_nr_clusters();
+
+	if (nr_clus > 0 && nr_clus <= 3) {
+		struct cpu_ctrl_data pld[3];
+
+		for (i = 0; i < nr_clus; i++) {
+			if (boost_final && test_bit(GBE_BOOST_CPU, &policy_mask)) {
+				pld[i].min = (i == 0) ? GBE_BOOST_L_MIN_KHZ :
+					GBE_BOOST_B_MIN_KHZ;
+				pld[i].max = -1;
+			} else {
+				pld[i].min = -1;
+				pld[i].max = -1;
+			}
+		}
+		update_userlimit_cpu_freq(CPU_KIR_GBE, nr_clus, pld);
+	}
+
+	if (!mtk_pm_qos_request_active(&gbe_dram_req))
+		mtk_pm_qos_add_request(&gbe_dram_req, MTK_PM_QOS_DDR_OPP,
+				MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE);
+
+	if (mtk_pm_qos_request_active(&gbe_dram_req)) {
+		if (boost_final && test_bit(GBE_BOOST_VCORE, &policy_mask))
+			mtk_pm_qos_update_request(&gbe_dram_req, 0);
+		else
+			mtk_pm_qos_update_request(&gbe_dram_req,
+					MTK_PM_QOS_DDR_OPP_DEFAULT_VALUE);
+	}
+}
+
 void gbe_sentcmd(int cmd, int value1, int value2)
 {
-	static struct k_list *node;
+	struct k_list *node;
+	struct k_list *old_node;
 
 	mutex_lock(&gbe2pwr_lock);
 	node = kmalloc(sizeof(*node), GFP_KERNEL);
 	if (node == NULL)
 		goto out;
+	if (gbe_pwr_cmd_cnt >= GBE_MAX_PENDING_CMDS && !list_empty(&head)) {
+		old_node = list_first_entry(&head, struct k_list, queue_list);
+		list_del(&old_node->queue_list);
+		kfree(old_node);
+		gbe_pwr_cmd_cnt--;
+	}
 	node->gbe2pwr_cmd = cmd;
 	node->gbe2pwr_value1 = value1;
 	node->gbe2pwr_value2 = value2;
 	list_add_tail(&node->queue_list, &head);
+	gbe_pwr_cmd_cnt++;
 	condition_get_cmd = 1;
 out:
 	mutex_unlock(&gbe2pwr_lock);
@@ -129,7 +181,13 @@ out:
 
 void gbe_ctrl2base_get_pwr_cmd(int *cmd, int *value1, int *value2)
 {
-	static struct k_list *node;
+	struct k_list *node;
+
+	if (atomic_xchg(&gbe_pwr_consumer, 1) == 0) {
+		mutex_lock(&gbe_lock);
+		gbe_apply_kernel_boost(0);
+		mutex_unlock(&gbe_lock);
+	}
 
 	wait_event_interruptible(pwr_queue, condition_get_cmd);
 	mutex_lock(&gbe2pwr_lock);
@@ -140,6 +198,8 @@ void gbe_ctrl2base_get_pwr_cmd(int *cmd, int *value1, int *value2)
 		*value2 = node->gbe2pwr_value2;
 		list_del(&node->queue_list);
 		kfree(node);
+		if (gbe_pwr_cmd_cnt > 0)
+			gbe_pwr_cmd_cnt--;
 	}
 	if (list_empty(&head))
 		condition_get_cmd = 0;
@@ -198,6 +258,9 @@ void gbe_boost(enum GBE_KICKER kicker, int boost)
 	if (test_bit(GBE_BOOST_LLF, &policy_mask))
 		gbe_sentcmd(GBE_BOOST_LLF, llf_boost, -1);
 
+	if (!atomic_read(&gbe_pwr_consumer))
+		gbe_apply_kernel_boost(boost_final);
+
 out:
 	mutex_unlock(&gbe_lock);
 
@@ -252,6 +315,8 @@ static KOBJ_ATTR_RW(gbe_policy_mask);
 
 static void __exit gbe_common_exit(void)
 {
+	if (mtk_pm_qos_request_active(&gbe_dram_req))
+		mtk_pm_qos_remove_request(&gbe_dram_req);
 	gbe_sysfs_remove_file(&kobj_attr_gbe_policy_mask);
 	gbe_sysfs_exit();
 }
