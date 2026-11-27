@@ -33,7 +33,7 @@ jobs:
           df -h
 
       - name: Checkout kernel source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 1
@@ -69,9 +69,8 @@ jobs:
           fi
 
       - name: Configure and compile kernel (Image.gz-dtb)
-        env:
-          PATH: "${{ env.HOME }}/clang/bin:${{ env.PATH }}"
         run: |
+          export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=Rosemary
@@ -99,13 +98,14 @@ jobs:
           ls -lh out/arch/arm64/boot/Image.gz-dtb
 
       - name: Package AnyKernel3 flashable ZIP
+        id: package
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/ramdisk AnyKernel3/patch
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           properties() { '
-          kernel.string=Rosemary 4.19 A17 Kernel
+          kernel.string=W4xOne HyperOS4 Rosemary Kernel
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -131,16 +131,19 @@ jobs:
           EOF
 
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
-          DATE_STR=$(date +%Y%m%d-%H%M)
-          ZIP_NAME="Rosemary-4.19-A17-${DATE_STR}.zip"
+          BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
+          DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
+          BASE_NAME="W4xOne_HyperOS4_rosemary_${BUILD_NUM}_${DATE_STR}"
+          ZIP_NAME="${BASE_NAME}.zip"
           (cd AnyKernel3 && zip -r9 "../${ZIP_NAME}" . -x '*.git*')
-          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+          echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload AnyKernel3 ZIP & Image.gz-dtb
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: rosemary-kernel-${{ github.run_number }}
+          name: ${{ steps.package.outputs.base_name }}
           path: |
-            ${{ env.ZIP_NAME }}
+            ${{ steps.package.outputs.zip_name }}
             out/arch/arm64/boot/Image.gz-dtb
           retention-days: 14
