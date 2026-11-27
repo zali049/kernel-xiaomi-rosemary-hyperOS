@@ -119,8 +119,8 @@ jobs:
           supported.patchlevels=
           '; }
 
-          block=/dev/block/by-name/boot;
-          is_slot_device=1;
+          block=auto;
+          is_slot_device=auto;
           ramdisk_compression=auto;
           patch_vbmeta_flag=auto;
 
@@ -142,7 +142,7 @@ jobs:
       - name: Upload AnyKernel3 ZIP & Image.gz-dtb
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ steps.package.outputs.base_name }}
+          name: artifact_${{ steps.package.outputs.base_name }}
           path: |
             ${{ steps.package.outputs.zip_name }}
             out/arch/arm64/boot/Image.gz-dtb
