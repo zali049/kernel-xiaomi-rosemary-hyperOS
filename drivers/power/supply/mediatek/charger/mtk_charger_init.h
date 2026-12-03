@@ -144,7 +144,7 @@
 #define FFC_CV 4490000
 
 /* battery verify */
-#define BAT_UNVERIFY_FCC_UA 2000000
+#define BAT_UNVERIFY_FCC_UA 6000000
 
 #define SET_CAP_DELAY 0
 

@@ -74,8 +74,8 @@ jobs:
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
-          export KBUILD_BUILD_USER=Rosemary
-          export KBUILD_BUILD_HOST=GitHubActions
+          export KBUILD_BUILD_USER=w4xone
+          export KBUILD_BUILD_HOST=hyperos
 
           BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
           DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
