@@ -303,5 +303,12 @@ config LSM
 
 source "security/Kconfig.hardening"
 
+config KSU_NEXT_LEGACY_HOOK
+	bool "Use KernelSU-Next legacy manual hook signatures"
+	default n
+	help
+	  Select KernelSU-Next legacy manual hook call signatures in VFS/syscall
+	  hooks instead of BakaSU/ReSukiSU signatures.
+
 endmenu
 

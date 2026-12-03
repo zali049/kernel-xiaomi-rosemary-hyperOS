@@ -11,20 +11,57 @@ on:
         description: "Kernel defconfig"
         required: true
         default: "rosemary_defconfig"
-      enable_ksu:
-        description: "Enable ReSukiSU (KernelSU)"
-        type: boolean
+      variant:
+        description: "Root variant to build (all = Non-Root + ReSukiSU/BakaSU + KernelSU-Next)"
+        type: choice
         required: true
-        default: false
+        default: "all"
+        options:
+          - all
+          - nonroot
+          - resukisu
+          - kernelsu-next
       localversion:
-        description: "Kernel name prefix (outputs -<prefix>_<build>_<date>)"
+        description: "Kernel name prefix (outputs -<prefix>-<variant>_<build>_<date>)"
         required: true
         default: "hyperkernel"
 
 jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      is_all: ${{ steps.set-matrix.outputs.is_all }}
+      build_num: ${{ steps.set-matrix.outputs.build_num }}
+      date_str: ${{ steps.set-matrix.outputs.date_str }}
+      clean_name: ${{ steps.set-matrix.outputs.clean_name }}
+    steps:
+      - name: Compute variant matrix and metadata
+        id: set-matrix
+        run: |
+          if [ "${{ inputs.variant }}" = "all" ]; then
+            echo 'matrix=["nonroot","resukisu","kernelsu-next"]' >> "$GITHUB_OUTPUT"
+            echo 'is_all=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
+            echo 'is_all=false' >> "$GITHUB_OUTPUT"
+          fi
+          BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
+          DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
+          RAW_NAME="${{ inputs.localversion }}"
+          CLEAN_NAME="${RAW_NAME#-}"
+          echo "build_num=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "date_str=${DATE_STR}" >> "$GITHUB_OUTPUT"
+          echo "clean_name=${CLEAN_NAME}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Maximize runner disk space
@@ -56,16 +93,24 @@ jobs:
           rm -f clang.tar.gz
           "$HOME/clang/bin/clang" --version
 
-      - name: Setup KernelSU (optional)
+      - name: Setup KernelSU variant (${{ matrix.variant }})
         run: |
-          if [ "${{ inputs.enable_ksu }}" = "true" ]; then
-            curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s builtin
+          VARIANT="${{ matrix.variant }}"
+          DEFCONFIG="arch/arm64/configs/${{ inputs.defconfig }}"
+
+          if [ "$VARIANT" = "resukisu" ]; then
+            echo "Setting up BakaSU (ReSukiSU) latest main..."
+            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
+            test -e drivers/kernelsu/Kconfig
+          elif [ "$VARIANT" = "kernelsu-next" ]; then
+            echo "Setting up KernelSU-Next latest legacy (4.19 compatible)..."
+            curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+            test -e drivers/kernelsu/Kconfig
           else
-            echo "KernelSU disabled; removing CONFIG_KSU from defconfig if drivers/kernelsu is absent"
-            if [ ! -d drivers/kernelsu ]; then
-              sed -i 's/^CONFIG_KSU=.*/# CONFIG_KSU is not set/' "arch/arm64/configs/${{ inputs.defconfig }}"
-              sed -i 's/^CONFIG_KSU_MANUAL_HOOK=.*/# CONFIG_KSU_MANUAL_HOOK is not set/' "arch/arm64/configs/${{ inputs.defconfig }}"
-            fi
+            echo "Building Non-Root variant; disabling KernelSU config entries"
+            rm -rf KernelSU KernelSU-Next drivers/kernelsu
+            sed -i 's/^CONFIG_KSU=.*/# CONFIG_KSU is not set/' "$DEFCONFIG"
+            sed -i 's/^CONFIG_KSU_MANUAL_HOOK=.*/# CONFIG_KSU_MANUAL_HOOK is not set/' "$DEFCONFIG"
           fi
 
       - name: Configure and compile kernel (Image.gz-dtb)
@@ -77,11 +122,11 @@ jobs:
           export KBUILD_BUILD_USER=w4xone
           export KBUILD_BUILD_HOST=hyperos
 
-          BUILD_NUM=$(printf "%03d" "${{ github.run_number }}")
-          DATE_STR=$(TZ="Asia/Jakarta" date +%Y%m%d)
-          RAW_NAME="${{ inputs.localversion }}"
-          CLEAN_NAME="${RAW_NAME#-}"
-          BASE_NAME="${CLEAN_NAME}_${BUILD_NUM}_${DATE_STR}"
+          VARIANT="${{ matrix.variant }}"
+          BUILD_NUM="${{ needs.prepare.outputs.build_num }}"
+          DATE_STR="${{ needs.prepare.outputs.date_str }}"
+          CLEAN_NAME="${{ needs.prepare.outputs.clean_name }}"
+          BASE_NAME="${CLEAN_NAME}-${VARIANT}_${BUILD_NUM}_${DATE_STR}"
           FULL_LOCALVERSION="-${BASE_NAME}"
           echo "Kernel LOCALVERSION: ${FULL_LOCALVERSION}"
           echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
@@ -96,10 +141,41 @@ jobs:
             --set-str CONFIG_LOCALVERSION "${FULL_LOCALVERSION}" \
             --disable CONFIG_LOCALVERSION_AUTO
 
+          if [ "$VARIANT" = "resukisu" ]; then
+            ./scripts/config --file out/.config \
+              --enable CONFIG_KSU \
+              --enable CONFIG_KSU_MANUAL_HOOK \
+              --disable CONFIG_KSU_TRACEPOINT_HOOK \
+              --disable CONFIG_KSU_SUSFS \
+              --disable CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK \
+              --disable CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK \
+              --disable CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK \
+              --disable CONFIG_KSU_NEXT_LEGACY_HOOK
+          elif [ "$VARIANT" = "kernelsu-next" ]; then
+            ./scripts/config --file out/.config \
+              --enable CONFIG_KSU \
+              --enable CONFIG_KSU_MANUAL_HOOK \
+              --enable CONFIG_KSU_NEXT_LEGACY_HOOK \
+              --disable CONFIG_KSU_KPROBES_HOOK \
+              --disable CONFIG_KSU_SYSCALL_TABLE_HOOK
+          else
+            ./scripts/config --file out/.config \
+              --disable CONFIG_KSU \
+              --disable CONFIG_KSU_MANUAL_HOOK \
+              --disable CONFIG_KSU_NEXT_LEGACY_HOOK
+          fi
+
           make -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             olddefconfig
+
+          if [ "$VARIANT" != "nonroot" ]; then
+            make -j"$(nproc)" O=out ARCH=arm64 \
+              CC=clang LLVM=1 LLVM_IAS=1 \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              headers_install INSTALL_HDR_PATH="$PWD/out/usr"
+          fi
 
           make -j"$(nproc)" O=out ARCH=arm64 \
             CC=clang LLVM=1 LLVM_IAS=1 \
@@ -155,4 +231,27 @@ jobs:
           path: |
             ${{ steps.package.outputs.zip_name }}
             out/arch/arm64/boot/Image.gz-dtb
+          retention-days: 14
+
+  bundle:
+    needs: [prepare, build]
+    if: ${{ needs.prepare.outputs.is_all == 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all 3 variant artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: collected
+
+      - name: Gather 3 flashable ZIPs into one bundle
+        run: |
+          mkdir -p bundle_zips
+          find collected -type f -name "*.zip" -exec cp {} bundle_zips/ \;
+          ls -lh bundle_zips/
+
+      - name: Upload combined 3-variant ZIP bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ needs.prepare.outputs.clean_name }}_${{ needs.prepare.outputs.build_num }}_${{ needs.prepare.outputs.date_str }}_all-3-variants
+          path: bundle_zips/*.zip
           retention-days: 14
