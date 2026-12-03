@@ -12,17 +12,17 @@ on:
         required: true
         default: "rosemary_defconfig"
       variant:
-        description: "Root variant to build (all = Non-Root + ReSukiSU/BakaSU + KernelSU-Next)"
+        description: "Kernel edition to build (all = Vanilla + ReSukiSU + KernelSU-Next)"
         type: choice
         required: true
         default: "all"
         options:
           - all
-          - nonroot
-          - resukisu
-          - kernelsu-next
+          - Vanilla
+          - ReSukiSU
+          - KernelSU-Next
       localversion:
-        description: "Kernel name prefix (outputs -<prefix>-<variant>_<build>_<date>)"
+        description: "Kernel name prefix (outputs -<prefix>-<Edition>_<build>_<date>)"
         required: true
         default: "hyperkernel"
 
@@ -36,11 +36,11 @@ jobs:
       date_str: ${{ steps.set-matrix.outputs.date_str }}
       clean_name: ${{ steps.set-matrix.outputs.clean_name }}
     steps:
-      - name: Compute variant matrix and metadata
+      - name: Compute edition matrix and metadata
         id: set-matrix
         run: |
           if [ "${{ inputs.variant }}" = "all" ]; then
-            echo 'matrix=["nonroot","resukisu","kernelsu-next"]' >> "$GITHUB_OUTPUT"
+            echo 'matrix=["Vanilla","ReSukiSU","KernelSU-Next"]' >> "$GITHUB_OUTPUT"
             echo 'is_all=true' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
@@ -93,21 +93,21 @@ jobs:
           rm -f clang.tar.gz
           "$HOME/clang/bin/clang" --version
 
-      - name: Setup KernelSU variant (${{ matrix.variant }})
+      - name: Setup KernelSU edition (${{ matrix.variant }})
         run: |
           VARIANT="${{ matrix.variant }}"
           DEFCONFIG="arch/arm64/configs/${{ inputs.defconfig }}"
 
-          if [ "$VARIANT" = "resukisu" ]; then
+          if [ "$VARIANT" = "ReSukiSU" ]; then
             echo "Setting up BakaSU (ReSukiSU) latest main..."
             curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
             test -e drivers/kernelsu/Kconfig
-          elif [ "$VARIANT" = "kernelsu-next" ]; then
+          elif [ "$VARIANT" = "KernelSU-Next" ]; then
             echo "Setting up KernelSU-Next latest legacy (4.19 compatible)..."
             curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
             test -e drivers/kernelsu/Kconfig
           else
-            echo "Building Non-Root variant; disabling KernelSU config entries"
+            echo "Building Vanilla edition; disabling KernelSU config entries"
             rm -rf KernelSU KernelSU-Next drivers/kernelsu
             sed -i 's/^CONFIG_KSU=.*/# CONFIG_KSU is not set/' "$DEFCONFIG"
             sed -i 's/^CONFIG_KSU_MANUAL_HOOK=.*/# CONFIG_KSU_MANUAL_HOOK is not set/' "$DEFCONFIG"
@@ -141,7 +141,7 @@ jobs:
             --set-str CONFIG_LOCALVERSION "${FULL_LOCALVERSION}" \
             --disable CONFIG_LOCALVERSION_AUTO
 
-          if [ "$VARIANT" = "resukisu" ]; then
+          if [ "$VARIANT" = "ReSukiSU" ]; then
             ./scripts/config --file out/.config \
               --enable CONFIG_KSU \
               --enable CONFIG_KSU_MANUAL_HOOK \
@@ -151,7 +151,7 @@ jobs:
               --disable CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK \
               --disable CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK \
               --disable CONFIG_KSU_NEXT_LEGACY_HOOK
-          elif [ "$VARIANT" = "kernelsu-next" ]; then
+          elif [ "$VARIANT" = "KernelSU-Next" ]; then
             ./scripts/config --file out/.config \
               --enable CONFIG_KSU \
               --enable CONFIG_KSU_MANUAL_HOOK \
@@ -170,7 +170,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             olddefconfig
 
-          if [ "$VARIANT" != "nonroot" ]; then
+          if [ "$VARIANT" != "Vanilla" ]; then
             make -j"$(nproc)" O=out ARCH=arm64 \
               CC=clang LLVM=1 LLVM_IAS=1 \
               CROSS_COMPILE=aarch64-linux-gnu- \
@@ -194,7 +194,7 @@ jobs:
           cat << EOF > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           properties() { '
-          kernel.string=${BASE_NAME} Rosemary
+          kernel.string=${BASE_NAME} (Rosemary)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -238,20 +238,20 @@ jobs:
     if: ${{ needs.prepare.outputs.is_all == 'true' }}
     runs-on: ubuntu-22.04
     steps:
-      - name: Download all 3 variant artifacts
-        uses: actions/download-artifact@v6
+      - name: Download all 3 edition artifacts
+        uses: actions/download-artifact@v8
         with:
           path: collected
 
-      - name: Gather 3 flashable ZIPs into one bundle
+      - name: Gather 3 flashable ZIPs into release bundle
         run: |
           mkdir -p bundle_zips
           find collected -type f -name "*.zip" -exec cp {} bundle_zips/ \;
           ls -lh bundle_zips/
 
-      - name: Upload combined 3-variant ZIP bundle
+      - name: Upload combined 3-edition ZIP bundle
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ needs.prepare.outputs.clean_name }}_${{ needs.prepare.outputs.build_num }}_${{ needs.prepare.outputs.date_str }}_all-3-variants
+          name: ${{ needs.prepare.outputs.clean_name }}_${{ needs.prepare.outputs.build_num }}_${{ needs.prepare.outputs.date_str }}_Release
           path: bundle_zips/*.zip
           retention-days: 14
