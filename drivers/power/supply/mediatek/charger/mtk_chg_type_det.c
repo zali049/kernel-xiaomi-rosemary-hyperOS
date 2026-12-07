@@ -707,7 +707,9 @@ static int mt_usb_get_property(struct power_supply *psy,
 		val->intval = pval.intval;
 		break;
 	case POWER_SUPPLY_PROP_TYPEC_CC_ORIENTATION:
-		val->intval = 1 + mtk_chg->cti->cc_orientation;
+		val->intval = (mtk_chg->cti->typec_mode == POWER_SUPPLY_TYPEC_NONE)
+			? 0
+			: (1 + mtk_chg->cti->cc_orientation);
 		break;
 	case POWER_SUPPLY_PROP_TYPEC_POWER_ROLE:
 		val->intval = tcpm_inquire_typec_role(mtk_chg->cti->tcpc);
