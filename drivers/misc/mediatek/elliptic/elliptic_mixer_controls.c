@@ -674,7 +674,7 @@ int elliptic_calibration_param_put(
 {
     struct soc_mixer_control *mc =
         (struct soc_mixer_control *)kcontrol->private_value;
-    struct elliptic_system_configuration_parameter param;
+    struct elliptic_system_configuration_parameter param = { 0 };
 
     if (mc->reg != ELLIPTIC_CALIBRATION)
         return -EINVAL;
@@ -829,7 +829,7 @@ int elliptic_system_configuration_param_put(
 {
     struct soc_mixer_control *mc =
         (struct soc_mixer_control *)kcontrol->private_value;
-    struct elliptic_system_configuration_parameter param;
+    struct elliptic_system_configuration_parameter param = { 0 };
     struct timeval tv;
 
     if (mc->reg != ELLIPTIC_SYSTEM_CONFIGURATION)

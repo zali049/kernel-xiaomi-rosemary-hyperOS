@@ -22,7 +22,7 @@ on:
           - ReSukiSU
           - KernelSU-Next
       localversion:
-        description: "Kernel name prefix (outputs -<prefix>-<Edition>_<build>_<date>)"
+        description: "Kernel name prefix (outputs -<prefix>_<build><date>; variant in filename only)"
         required: true
         default: "hyperkernel"
 
@@ -126,10 +126,13 @@ jobs:
           BUILD_NUM="${{ needs.prepare.outputs.build_num }}"
           DATE_STR="${{ needs.prepare.outputs.date_str }}"
           CLEAN_NAME="${{ needs.prepare.outputs.clean_name }}"
-          BASE_NAME="${CLEAN_NAME}-${VARIANT}_${BUILD_NUM}_${DATE_STR}"
+          BASE_NAME="${CLEAN_NAME}_${BUILD_NUM}${DATE_STR}"
+          FILE_BASE_NAME="${BASE_NAME}-${VARIANT}"
           FULL_LOCALVERSION="-${BASE_NAME}"
           echo "Kernel LOCALVERSION: ${FULL_LOCALVERSION}"
+          echo "Artifact/ZIP base name: ${FILE_BASE_NAME}"
           echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "file_base_name=${FILE_BASE_NAME}" >> "$GITHUB_OUTPUT"
 
           mkdir -p out
           make O=out ARCH=arm64 \
@@ -188,13 +191,15 @@ jobs:
         id: package
         run: |
           BASE_NAME="${{ steps.build.outputs.base_name }}"
-          ZIP_NAME="${BASE_NAME}.zip"
+          FILE_BASE_NAME="${{ steps.build.outputs.file_base_name }}"
+          VARIANT="${{ matrix.variant }}"
+          ZIP_NAME="${FILE_BASE_NAME}.zip"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/ramdisk AnyKernel3/patch
           cat << EOF > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           properties() { '
-          kernel.string=${BASE_NAME} (Rosemary)
+          kernel.string=${BASE_NAME} [${VARIANT}] (Rosemary)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -222,12 +227,13 @@ jobs:
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
           (cd AnyKernel3 && zip -r9 "../${ZIP_NAME}" . -x '*.git*')
           echo "base_name=${BASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "file_base_name=${FILE_BASE_NAME}" >> "$GITHUB_OUTPUT"
           echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload AnyKernel3 ZIP & Image.gz-dtb
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ steps.package.outputs.base_name }}
+          name: ${{ steps.package.outputs.file_base_name }}
           path: |
             ${{ steps.package.outputs.zip_name }}
             out/arch/arm64/boot/Image.gz-dtb
@@ -252,6 +258,6 @@ jobs:
       - name: Upload combined 3-edition ZIP bundle
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ needs.prepare.outputs.clean_name }}_${{ needs.prepare.outputs.build_num }}_${{ needs.prepare.outputs.date_str }}_Release
+          name: ${{ needs.prepare.outputs.clean_name }}_${{ needs.prepare.outputs.build_num }}${{ needs.prepare.outputs.date_str }}_Release
           path: bundle_zips/*.zip
           retention-days: 14
