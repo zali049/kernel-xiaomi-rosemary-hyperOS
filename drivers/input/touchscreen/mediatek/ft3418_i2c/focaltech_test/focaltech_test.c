@@ -284,7 +284,7 @@ int enter_work_mode(void)
     FTS_TEST_FUNC_ENTER();
 
     ret = fts_test_read_reg(DEVIDE_MODE_ADDR, &mode);
-    if ((ret >= 0) && (FTS_REG_WORKMODE_WORK_VALUE == (mode & 0x70)))
+    if ((ret >= 0) && (0x00 == mode))
         return 0;
 
     for (i = 0; i < ENTER_WORK_FACTORY_RETRIES; i++) {
@@ -293,7 +293,7 @@ int enter_work_mode(void)
             sys_delay(FACTORY_TEST_DELAY);
             for (j = 0; j < 20; j++) {
                 ret = fts_test_read_reg(DEVIDE_MODE_ADDR, &mode);
-                if ((ret >= 0) && (FTS_REG_WORKMODE_WORK_VALUE == (mode & 0x70))) {
+                if ((ret >= 0) && (0x00 == mode)) {
                     FTS_TEST_INFO("enter work mode success");
                     return 0;
                 } else
@@ -321,7 +321,7 @@ int enter_factory_mode(void)
     int j = 0;
 
     ret = fts_test_read_reg(DEVIDE_MODE_ADDR, &mode);
-    if ((ret >= 0) && (FTS_REG_WORKMODE_FACTORY_VALUE == (mode & 0x70)))
+    if ((ret >= 0) && (0x40 == mode))
         return 0;
 
     for (i = 0; i < ENTER_WORK_FACTORY_RETRIES; i++) {
@@ -330,7 +330,7 @@ int enter_factory_mode(void)
             sys_delay(FACTORY_TEST_DELAY);
             for (j = 0; j < 20; j++) {
                 ret = fts_test_read_reg(DEVIDE_MODE_ADDR, &mode);
-                if ((ret >= 0) && (FTS_REG_WORKMODE_FACTORY_VALUE == (mode & 0x70))) {
+                if ((ret >= 0) && (0x40 == mode)) {
                     FTS_TEST_INFO("enter factory mode success");
                     sys_delay(200);
                     return 0;
@@ -499,7 +499,7 @@ int start_scan(void)
         sys_delay(FACTORY_TEST_DELAY);
 
         ret = fts_test_read_reg(addr, &val);
-        if ((ret >= 0) && ((addr == DEVIDE_MODE_ADDR) ? ((val & 0xF0) == finish_val) : (val == finish_val))) {
+        if ((ret >= 0) && (val == finish_val)) {
             break;
         } else
             FTS_TEST_DBG("reg%x=%x,retry:%d", addr, val, times);
@@ -2050,6 +2050,7 @@ static int fts_test_entry(char *ini_file_name)
 #endif
     }
 
+    ret = 0;
 test_err:
     fts_test_main_exit();
     enter_work_mode();
@@ -2466,7 +2467,7 @@ int lct_tp_selftest_all(void)
 	FTS_TEST_DBG("fwname:%s.", fwname);
 
 	mutex_lock(&input_dev->mutex);
-	fts_irq_disable();
+	disable_irq(ts_data->irq);
 
 #if defined(FTS_ESDCHECK_EN) && (FTS_ESDCHECK_EN)
 	fts_esdcheck_switch(DISABLE);
@@ -2490,7 +2491,7 @@ int lct_tp_selftest_all(void)
 	fts_esdcheck_switch(ENABLE);
 #endif
 
-	fts_irq_enable();
+	enable_irq(ts_data->irq);
 	mutex_unlock(&input_dev->mutex);
 
 	if (result == 0)
