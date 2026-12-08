@@ -940,7 +940,6 @@ struct device *g_iommu_device;
 static int ion_drv_probe(struct platform_device *pdev)
 {
 	int i;
-	int ret;
 	struct ion_platform_data *pdata;
 	unsigned int num_heaps;
 #ifdef CONFIG_MTK_IOMMU_V2
@@ -988,11 +987,6 @@ static int ion_drv_probe(struct platform_device *pdev)
 		ion_device_add_heap(g_ion_device, heap);
 	}
 
-	ret = ion_dma_heap_compat_init(g_ion_device);
-	if (ret)
-		IONMSG("%s: failed to register mtk_mm DMA heap: %d\n",
-		       __func__, ret);
-
 #ifdef CONFIG_MTK_IOMMU_V2
 	g_iommu_device = dev;
 #endif
@@ -1030,7 +1024,6 @@ int ion_drv_remove(struct platform_device *pdev)
 {
 	struct ion_device *idev = platform_get_drvdata(pdev);
 
-	ion_dma_heap_compat_exit();
 	ion_device_destroy_heaps(idev);
 	ion_device_destroy(idev);
 	return 0;
