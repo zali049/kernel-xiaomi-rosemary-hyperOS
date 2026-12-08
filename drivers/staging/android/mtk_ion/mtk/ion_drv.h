@@ -10,6 +10,9 @@
 
 #include <ion.h>
 
+int ion_dma_heap_compat_init(struct ion_device *ion_dev);
+void ion_dma_heap_compat_exit(void);
+
 #define BACKTRACE_SIZE 10
 
 #define ION_RECORD_TOTAL_SIZE_SUPPORT
