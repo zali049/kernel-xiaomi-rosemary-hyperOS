@@ -3362,6 +3362,8 @@ void fg_daemon_comm_INT_data(char *rcv, char *ret)
 			gm.bat_cycle = prcv->input;
 			if (suppld_maxim)
 				sync_cycle_count();
+			if (gm.is_probe_done)
+				battery_update(&battery_main);
 		}
 		break;
 	case FG_SET_NCAR:
