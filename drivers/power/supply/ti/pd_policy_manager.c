@@ -256,8 +256,9 @@ static bool pd_disable_cp_by_jeita_status(struct usbpd_pm *pdpm)
 
 	pr_err("bq_input_suspend: %d\n", bq_input_suspend);
 
-	/* is input suspend is set true, do not allow bq quick charging */
-	if (bq_input_suspend)
+	/* is input suspend or charge protection active, do not allow bq quick charging */
+	if (bq_input_suspend || charger_manager_is_input_suspend() ||
+			charger_manager_is_chg_prot_stopped())
 		return true;
 
 	if (!pdpm->bms_psy)

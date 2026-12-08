@@ -140,4 +140,13 @@ extern bool mt_charger_plugin(void);
 extern int charger_manager_pd_is_online(void);
 extern bool get_bq2597x_load_flag(void);
 extern bool get_ln8000_load_flag(void);
+extern int charger_manager_set_smart_chg(int val);
+extern int charger_manager_get_smart_chg(void);
+extern int charger_manager_set_night_charging(int val);
+extern int charger_manager_get_night_charging(void);
+extern int charger_manager_set_stop_charging(int val);
+extern int charger_manager_get_stop_charging(void);
+extern int charger_manager_set_smart_batt(int val);
+extern int charger_manager_get_smart_batt(void);
+extern bool charger_manager_is_chg_prot_stopped(void);
 #endif /* __MTK_CHARGER_H__ */

@@ -553,6 +553,14 @@ struct charger_manager {
 	/* input suspend*/
 	bool is_input_suspend;
 
+	/* battery charge protection */
+	int smart_chg_val;
+	int smart_chg_limit_soc;
+	int night_charging;
+	int stop_charging;
+	int smart_batt;
+	bool chg_prot_stopped;
+
 	/*thermal level*/
 	int system_temp_level;
 	int system_temp_level_max;

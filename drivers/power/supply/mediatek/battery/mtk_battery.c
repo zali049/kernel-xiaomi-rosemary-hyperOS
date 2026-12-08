@@ -534,7 +534,15 @@ static int bms_get_property(struct power_supply *psy,
 		}
 		break;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-		val->intval = gm.bat_cycle;
+		val->intval = (gm.bat_cycle > 0) ? gm.bat_cycle : 0;
+		break;
+	case POWER_SUPPLY_PROP_SOH:
+		if (gm.aging_factor > 200)
+			val->intval = clamp_t(int, gm.aging_factor / 100, 50, 100);
+		else if (gm.aging_factor > 0)
+			val->intval = clamp_t(int, gm.aging_factor, 50, 100);
+		else
+			val->intval = 100;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		if (gm.fixed_uisoc != 0xffff)
@@ -712,7 +720,16 @@ static int bms_get_property_maxim(struct power_supply *psy,
 		break;
 		pr_err("%s : %d : POWER_SUPPLY_PROP_BATTERY_TYPE  battery_type :%d.\n", __func__, __LINE__, val->strval);
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-		val->intval = gm.maxim_cycle_count;
+		val->intval = (gm.maxim_cycle_count > 0) ? gm.maxim_cycle_count :
+				((gm.bat_cycle > 0) ? gm.bat_cycle : 0);
+		break;
+	case POWER_SUPPLY_PROP_SOH:
+		if (gm.aging_factor > 200)
+			val->intval = clamp_t(int, gm.aging_factor / 100, 50, 100);
+		else if (gm.aging_factor > 0)
+			val->intval = clamp_t(int, gm.aging_factor, 50, 100);
+		else
+			val->intval = 100;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		if (gm.fixed_uisoc != 0xffff)
@@ -814,6 +831,7 @@ static enum power_supply_property bms_properties_maxim[] = {
 	POWER_SUPPLY_PROP_RESISTANCE,
 	POWER_SUPPLY_PROP_BATTERY_TYPE,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_SOH,
 	POWER_SUPPLY_PROP_SOC_DECIMAL,
 	POWER_SUPPLY_PROP_SOC_DECIMAL_RATE,
 	POWER_SUPPLY_PROP_MTK_SOC_DECIMAL_RATE,
@@ -834,6 +852,7 @@ static enum power_supply_property bms_properties[] = {
 	POWER_SUPPLY_PROP_RESISTANCE,
 	POWER_SUPPLY_PROP_BATTERY_TYPE,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_SOH,
 	POWER_SUPPLY_PROP_SOC_DECIMAL,
 	POWER_SUPPLY_PROP_SOC_DECIMAL_RATE,
 	POWER_SUPPLY_PROP_MTK_SOC_DECIMAL_RATE,
@@ -930,10 +949,10 @@ static int battery_get_property(struct power_supply *psy,
 		val->intval = data->BAT_TECHNOLOGY;
 		break;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-		if (suppld_maxim)
+		if (suppld_maxim && gm.maxim_cycle_count > 0)
 			val->intval = gm.maxim_cycle_count;
 		else
-			val->intval = gm.bat_cycle;
+			val->intval = (gm.bat_cycle > 0) ? gm.bat_cycle : 0;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		/* 1 = META_BOOT, 4 = FACTORY_BOOT 5=ADVMETA_BOOT */
@@ -5046,6 +5065,377 @@ static const struct file_operations adc_cali_fops = {
 
 /*************************************/
 static struct wakeup_source *battery_lock;
+
+static struct class *qcom_battery_class;
+static char qcom_ui_soh[128] = "";
+static char qcom_first_usage_date[32] = "20261201";
+
+static int mtk_battery_get_cycle_count(void)
+{
+	int cycle = gm.bat_cycle;
+
+	if (suppld_maxim && gm.maxim_cycle_count > 0)
+		cycle = gm.maxim_cycle_count;
+
+	return (cycle > 0) ? cycle : 0;
+}
+
+static int mtk_battery_get_soh(void)
+{
+	int soh;
+
+	if (gm.aging_factor > 200)
+		soh = gm.aging_factor / 100;
+	else if (gm.aging_factor > 0)
+		soh = gm.aging_factor;
+	else
+		soh = 100;
+
+	return clamp_t(int, soh, 50, 100);
+}
+
+static int mtk_battery_get_design_uah(void)
+{
+	union power_supply_propval val = {0,};
+
+	if (battery_main.psy &&
+	    !power_supply_get_property(battery_main.psy,
+			POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN, &val) &&
+	    val.intval > 0)
+		return val.intval;
+
+	return 5000000;
+}
+
+static ssize_t smart_chg_show(struct class *c, struct class_attribute *attr,
+			      char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_smart_chg());
+}
+
+static ssize_t smart_chg_store(struct class *c, struct class_attribute *attr,
+			       const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_smart_chg(val);
+	return count;
+}
+static struct class_attribute class_attr_smart_chg =
+	__ATTR(smart_chg, 0664, smart_chg_show, smart_chg_store);
+
+static ssize_t night_charging_show(struct class *c,
+				   struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_night_charging());
+}
+
+static ssize_t night_charging_store(struct class *c,
+				    struct class_attribute *attr,
+				    const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_night_charging(val);
+	return count;
+}
+static struct class_attribute class_attr_night_charging =
+	__ATTR(night_charging, 0664, night_charging_show, night_charging_store);
+
+static ssize_t handle_stop_charging_show(struct class *c,
+					 struct class_attribute *attr,
+					 char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_stop_charging());
+}
+
+static ssize_t handle_stop_charging_store(struct class *c,
+					  struct class_attribute *attr,
+					  const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_stop_charging(val);
+	return count;
+}
+static struct class_attribute class_attr_handle_stop_charging =
+	__ATTR(handle_stop_charging, 0664,
+	       handle_stop_charging_show, handle_stop_charging_store);
+
+static ssize_t qcom_input_suspend_show(struct class *c,
+				       struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_is_input_suspend());
+}
+
+static ssize_t qcom_input_suspend_store(struct class *c,
+					struct class_attribute *attr,
+					const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_input_suspend(!!val);
+	return count;
+}
+static struct class_attribute class_attr_input_suspend =
+	__ATTR(input_suspend, 0664,
+	       qcom_input_suspend_show, qcom_input_suspend_store);
+
+static ssize_t qcom_smart_batt_show(struct class *c,
+				    struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_smart_batt());
+}
+
+static ssize_t qcom_smart_batt_store(struct class *c,
+				     struct class_attribute *attr,
+				     const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_smart_batt(val);
+	return count;
+}
+static struct class_attribute class_attr_smart_batt =
+	__ATTR(smart_batt, 0664, qcom_smart_batt_show, qcom_smart_batt_store);
+
+static ssize_t qcom_soh_show(struct class *c, struct class_attribute *attr,
+			     char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", mtk_battery_get_soh());
+}
+static struct class_attribute class_attr_soh =
+	__ATTR(soh, 0444, qcom_soh_show, NULL);
+static struct class_attribute class_attr_fg1_soh =
+	__ATTR(fg1_soh, 0444, qcom_soh_show, NULL);
+
+static ssize_t ui_soh_show(struct class *c, struct class_attribute *attr,
+			   char *buf)
+{
+	if (qcom_ui_soh[0] == '\0')
+		return scnprintf(buf, PAGE_SIZE, "%d\n", mtk_battery_get_soh());
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n", qcom_ui_soh);
+}
+
+static ssize_t ui_soh_store(struct class *c, struct class_attribute *attr,
+			    const char *buf, size_t count)
+{
+	size_t len = min_t(size_t, count, sizeof(qcom_ui_soh) - 1);
+
+	memcpy(qcom_ui_soh, buf, len);
+	qcom_ui_soh[len] = '\0';
+	strim(qcom_ui_soh);
+	return count;
+}
+static struct class_attribute class_attr_ui_soh =
+	__ATTR(ui_soh, 0664, ui_soh_show, ui_soh_store);
+
+static ssize_t fg1_cycle_show(struct class *c, struct class_attribute *attr,
+			      char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", mtk_battery_get_cycle_count());
+}
+static struct class_attribute class_attr_fg1_cycle =
+	__ATTR(fg1_cycle, 0444, fg1_cycle_show, NULL);
+
+static ssize_t first_usage_date_show(struct class *c,
+				     struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%s\n", qcom_first_usage_date);
+}
+
+static ssize_t first_usage_date_store(struct class *c,
+				      struct class_attribute *attr,
+				      const char *buf, size_t count)
+{
+	size_t len = min_t(size_t, count, sizeof(qcom_first_usage_date) - 1);
+
+	memcpy(qcom_first_usage_date, buf, len);
+	qcom_first_usage_date[len] = '\0';
+	strim(qcom_first_usage_date);
+	return count;
+}
+static struct class_attribute class_attr_first_usage_date =
+	__ATTR(first_usage_date, 0664,
+	       first_usage_date_show, first_usage_date_store);
+
+static ssize_t manufacturing_date_show(struct class *c,
+				       struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "20210401\n");
+}
+static struct class_attribute class_attr_manufacturing_date =
+	__ATTR(manufacturing_date, 0444, manufacturing_date_show, NULL);
+
+static ssize_t soh_sn_show(struct class *c, struct class_attribute *attr,
+			   char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "00000000\n");
+}
+static struct class_attribute class_attr_soh_sn =
+	__ATTR(soh_sn, 0444, soh_sn_show, NULL);
+
+static ssize_t qcom_charge_full_design_show(struct class *c,
+					    struct class_attribute *attr,
+					    char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", mtk_battery_get_design_uah());
+}
+static struct class_attribute class_attr_charge_full_design =
+	__ATTR(charge_full_design, 0444, qcom_charge_full_design_show, NULL);
+
+static ssize_t qcom_charge_counter_show(struct class *c,
+					struct class_attribute *attr,
+					char *buf)
+{
+	int design = mtk_battery_get_design_uah();
+	int soc = clamp_t(int, battery_get_uisoc(), 0, 100);
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", (design / 100) * soc);
+}
+static struct class_attribute class_attr_charge_counter =
+	__ATTR(charge_counter, 0444, qcom_charge_counter_show, NULL);
+
+static ssize_t fg1_rm_show(struct class *c, struct class_attribute *attr,
+			   char *buf)
+{
+	int design_mah = mtk_battery_get_design_uah() / 1000;
+	int soc = clamp_t(int, battery_get_uisoc(), 0, 100);
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", (design_mah * soc) / 100);
+}
+static struct class_attribute class_attr_fg1_rm =
+	__ATTR(fg1_rm, 0444, fg1_rm_show, NULL);
+
+static ssize_t adapter_id_show(struct class *c, struct class_attribute *attr,
+			       char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "0\n");
+}
+static struct class_attribute class_attr_adapter_id =
+	__ATTR(adapter_id, 0444, adapter_id_show, NULL);
+
+static ssize_t chg_disconnect_err_show(struct class *c,
+				       struct class_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "0\n");
+}
+static struct class_attribute class_attr_chg_disconnect_err =
+	__ATTR(chg_disconnect_err, 0444, chg_disconnect_err_show, NULL);
+
+static struct class_attribute *qcom_battery_attrs[] = {
+	&class_attr_smart_chg,
+	&class_attr_night_charging,
+	&class_attr_handle_stop_charging,
+	&class_attr_input_suspend,
+	&class_attr_smart_batt,
+	&class_attr_soh,
+	&class_attr_fg1_soh,
+	&class_attr_ui_soh,
+	&class_attr_fg1_cycle,
+	&class_attr_first_usage_date,
+	&class_attr_manufacturing_date,
+	&class_attr_soh_sn,
+	&class_attr_charge_full_design,
+	&class_attr_charge_counter,
+	&class_attr_fg1_rm,
+	&class_attr_adapter_id,
+	&class_attr_chg_disconnect_err,
+};
+
+static ssize_t bat_night_charging_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_night_charging());
+}
+
+static ssize_t bat_night_charging_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_night_charging(val);
+	return count;
+}
+static DEVICE_ATTR(night_charging, 0664,
+		   bat_night_charging_show, bat_night_charging_store);
+
+static ssize_t bat_smart_batt_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 charger_manager_get_smart_batt());
+}
+
+static ssize_t bat_smart_batt_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	charger_manager_set_smart_batt(val);
+	return count;
+}
+static DEVICE_ATTR(smart_batt, 0664,
+		   bat_smart_batt_show, bat_smart_batt_store);
+
+static void mtk_qcom_battery_compat_init(void)
+{
+	int i;
+
+	if (!qcom_battery_class) {
+		qcom_battery_class = class_create(THIS_MODULE, "qcom-battery");
+		if (!IS_ERR_OR_NULL(qcom_battery_class)) {
+			for (i = 0; i < ARRAY_SIZE(qcom_battery_attrs); i++) {
+				if (class_create_file(qcom_battery_class,
+						      qcom_battery_attrs[i]))
+					bm_err("failed to create qcom-battery attr %d\n", i);
+			}
+		} else {
+			qcom_battery_class = NULL;
+			bm_err("failed to create qcom-battery class\n");
+		}
+	}
+
+	if (!IS_ERR_OR_NULL(battery_main.psy)) {
+		if (device_create_file(&battery_main.psy->dev,
+				       &dev_attr_night_charging))
+			bm_err("failed to create battery night_charging\n");
+		if (device_create_file(&battery_main.psy->dev,
+				       &dev_attr_smart_batt))
+			bm_err("failed to create battery smart_batt\n");
+	}
+}
+
 static int __init battery_probe(struct platform_device *dev)
 {
 	int ret_device_file = 0;
@@ -5244,6 +5634,7 @@ static int __init battery_probe(struct platform_device *dev)
 		battery_recovery_init();
 
 	mtk_battery_last_init(dev);
+	mtk_qcom_battery_compat_init();
 
 
 	gm.is_probe_done = true;

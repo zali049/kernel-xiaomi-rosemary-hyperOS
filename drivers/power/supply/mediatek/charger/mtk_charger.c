@@ -964,6 +964,141 @@ int charger_manager_is_input_suspend(void)
 	return pinfo->is_input_suspend;
 }
 
+bool charger_manager_is_chg_prot_stopped(void)
+{
+	int soc;
+
+	if (pinfo == NULL)
+		return false;
+
+	if (pinfo->stop_charging) {
+		pinfo->chg_prot_stopped = true;
+		return true;
+	}
+
+	if (pinfo->smart_chg_limit_soc > 0) {
+		soc = battery_get_uisoc();
+		if (soc >= pinfo->smart_chg_limit_soc)
+			pinfo->chg_prot_stopped = true;
+		else if (soc <= pinfo->smart_chg_limit_soc - 2)
+			pinfo->chg_prot_stopped = false;
+		return pinfo->chg_prot_stopped;
+	}
+
+	pinfo->chg_prot_stopped = false;
+	return false;
+}
+EXPORT_SYMBOL_GPL(charger_manager_is_chg_prot_stopped);
+
+int charger_manager_set_smart_chg(int val)
+{
+	int target;
+
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	pinfo->smart_chg_val = val;
+	if (val == 0 || (val & 0xFFFF) == 0x10) {
+		pinfo->smart_chg_limit_soc = 0;
+	} else if ((val & 0xF) != 0) {
+		target = (val >> 16) & 0xFF;
+		if (target <= 0 || target > 100)
+			target = 80;
+		if (target < 50)
+			target = 50;
+		pinfo->smart_chg_limit_soc = target;
+	} else {
+		pinfo->smart_chg_limit_soc = 0;
+	}
+
+	charger_manager_is_chg_prot_stopped();
+	pr_info("%s val:0x%x limit_soc:%d stopped:%d\n", __func__,
+		val, pinfo->smart_chg_limit_soc, pinfo->chg_prot_stopped);
+
+	_wake_up_charger(pinfo);
+	if (pinfo->battery_psy)
+		power_supply_changed(pinfo->battery_psy);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(charger_manager_set_smart_chg);
+
+int charger_manager_get_smart_chg(void)
+{
+	if (pinfo == NULL)
+		return 0;
+
+	return pinfo->smart_chg_val;
+}
+EXPORT_SYMBOL_GPL(charger_manager_get_smart_chg);
+
+int charger_manager_set_night_charging(int val)
+{
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	pinfo->night_charging = !!val;
+	pr_info("%s val:%d\n", __func__, pinfo->night_charging);
+	if (pinfo->battery_psy)
+		power_supply_changed(pinfo->battery_psy);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(charger_manager_set_night_charging);
+
+int charger_manager_get_night_charging(void)
+{
+	if (pinfo == NULL)
+		return 0;
+
+	return pinfo->night_charging;
+}
+EXPORT_SYMBOL_GPL(charger_manager_get_night_charging);
+
+int charger_manager_set_stop_charging(int val)
+{
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	pinfo->stop_charging = !!val;
+	charger_manager_is_chg_prot_stopped();
+	pr_info("%s val:%d stopped:%d\n", __func__,
+		pinfo->stop_charging, pinfo->chg_prot_stopped);
+
+	_wake_up_charger(pinfo);
+	if (pinfo->battery_psy)
+		power_supply_changed(pinfo->battery_psy);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(charger_manager_set_stop_charging);
+
+int charger_manager_get_stop_charging(void)
+{
+	if (pinfo == NULL)
+		return 0;
+
+	return pinfo->stop_charging;
+}
+EXPORT_SYMBOL_GPL(charger_manager_get_stop_charging);
+
+int charger_manager_set_smart_batt(int val)
+{
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	pinfo->smart_batt = val;
+	pr_info("%s val:%d\n", __func__, pinfo->smart_batt);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(charger_manager_set_smart_batt);
+
+int charger_manager_get_smart_batt(void)
+{
+	if (pinfo == NULL)
+		return 0;
+
+	return pinfo->smart_batt;
+}
+EXPORT_SYMBOL_GPL(charger_manager_get_smart_batt);
+
 int charger_manager_get_soc_decimal_rate(void)
 {
 	union power_supply_propval pval = {0,};
@@ -2477,6 +2612,8 @@ static int mtk_charger_plug_out(struct charger_manager *info)
 	info->charger_thread_polling = false;
 	charger_online = false;
 	info->mode_bf = 0;
+	info->stop_charging = 0;
+	info->chg_prot_stopped = false;
 
 	pdata1->disable_charging_count = 0;
 	pdata1->input_current_limit_by_aicl = -1;
@@ -2906,6 +3043,8 @@ static void charger_check_status(struct charger_manager *info)
 	if (info->vbusov_stat)
 		charging = false;
 	if (info->is_input_suspend)
+		charging = false;
+	if (charger_manager_is_chg_prot_stopped())
 		charging = false;
 
 stop_charging:
@@ -5303,6 +5442,12 @@ static int mtk_charger_probe(struct platform_device *pdev)
 
 	info->sw_jeita.error_recovery_flag = true;
 	info->is_input_suspend = false;
+	info->smart_chg_val = 0;
+	info->smart_chg_limit_soc = 0;
+	info->night_charging = 0;
+	info->stop_charging = 0;
+	info->smart_batt = 0;
+	info->chg_prot_stopped = false;
 	info->system_temp_level = 0;
 	if (info->data.enable_vote) {
 		info->effective_fcc = info->data.current_max;

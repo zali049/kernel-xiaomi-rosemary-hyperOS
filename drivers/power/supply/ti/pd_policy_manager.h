@@ -74,7 +74,7 @@ enum pm_state {
 #define NON_VERIFIED_PPS_FCC_MAX		4800// J7A: 4100
 /* defined min fcc threshold for start bq direct charging */
 #define START_DRIECT_CHARGE_FCC_MIN_THR		2000
-#define MAX_THERMAL_LEVEL			16
+#define MAX_THERMAL_LEVEL			13
 /* jeita related */
 #define JEITA_WARM_DISABLE_CP_THR			480
 #define JEITA_COOL_DISABLE_CP_THR			100
