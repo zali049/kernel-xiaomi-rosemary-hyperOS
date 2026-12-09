@@ -205,36 +205,6 @@ static int ion_check_user_va(unsigned long va, size_t size)
 	return ret;
 }
 
-/* user va check
- * @return 0 : invalid va
- * @return 1 : valid user va
- */
-static int __ion_is_user_va(unsigned long va, size_t size)
-{
-	int ret = 0;
-	char data;
-
-	if (unlikely(!va || !size))
-		return 0;
-
-	/* overflow check */
-	if (unlikely(va + size < va))
-		return 0;
-
-	if (va < TASK_SIZE) {
-		/* user space va check */
-		if (get_user(data, (char __user *)va) ||
-		    get_user(data, (char __user *)(va + size - 1))) {
-		    /* hole */
-			ret = 0;
-		} else {
-			ret = 1;
-		}
-	}
-
-	return ret;
-}
-
 static int __cache_sync_by_range(struct ion_client *client,
 				 enum ION_CACHE_SYNC_TYPE sync_type,
 				 unsigned long start, size_t size,
@@ -243,6 +213,10 @@ static int __cache_sync_by_range(struct ion_client *client,
 	bool lock_vma = false;
 	char ion_name[200];
 	int ret = 0;
+	struct page **user_pages = NULL;
+	unsigned long user_page_start = 0;
+	unsigned long user_page_count = 0;
+	unsigned long i;
 
 	/* for minimum change, here do nothing for kernel flow
 	 * when we need check kernel flow, also need check source and valid
@@ -254,27 +228,85 @@ static int __cache_sync_by_range(struct ion_client *client,
 	    is_kernel_addr)
 		goto start_sync;
 
-	/* userspace va check */
-	ret  = __ion_is_user_va(start, size);
-	if (ret) {
-		lock_vma = true;
-		mmap_read_lock(current->mm);
-		ret = ion_check_user_va(start, size);
+	{
+		unsigned long end = start + size;
+		unsigned int attempt;
+
+		if (!size || end < start || start >= TASK_SIZE ||
+		    end > TASK_SIZE) {
+			ret = -EFAULT;
+			goto user_sync_err;
+		}
+
+		user_page_start = start & PAGE_MASK;
+		user_page_count = (((end - 1) & PAGE_MASK) -
+				   user_page_start) / PAGE_SIZE + 1;
+		user_pages = kvmalloc_array(user_page_count,
+					    sizeof(*user_pages), GFP_KERNEL);
+		if (!user_pages) {
+			ret = -ENOMEM;
+			goto user_sync_err;
+		}
+
+		ret = -EFAULT;
+		for (attempt = 0; attempt < 3; attempt++) {
+			int locked = 1;
+			long pinned;
+
+			mmap_read_lock(current->mm);
+			if (!ion_check_user_va(start, size)) {
+				mmap_read_unlock(current->mm);
+				ret = -EFAULT;
+				break;
+			}
+
+			/* Keep user mappings resident and stable during cache ops. */
+			pinned = get_user_pages_locked(user_page_start,
+						       user_page_count, 0,
+						       user_pages, &locked);
+			if (!locked) {
+				if (pinned > 0) {
+					for (i = 0; i < (unsigned long)pinned; i++)
+						put_page(user_pages[i]);
+				}
+				ret = pinned < 0 ? pinned : -EFAULT;
+				if (pinned >= 0)
+					continue;
+				break;
+			}
+
+			if (pinned < 0 ||
+			    (unsigned long)pinned != user_page_count) {
+				if (pinned > 0) {
+					for (i = 0; i < (unsigned long)pinned; i++)
+						put_page(user_pages[i]);
+				}
+				mmap_read_unlock(current->mm);
+				ret = pinned < 0 ? pinned : -EFAULT;
+				break;
+			}
+
+			lock_vma = true;
+			ret = 0;
+			break;
+		}
+
+		if (ret)
+			goto user_sync_err;
 	}
 
-	if (!ret) {
-		if (lock_vma) {
-			mmap_read_unlock(current->mm);
-			lock_vma = false;
-		}
-		scnprintf(ion_name, 199,
-			  "CRDISPATCH_KEY(%s),(%d) sz %zx is_kernel_addr:%d",
-			  (*client->dbg_name) ?
-			  client->dbg_name : client->name,
-			  (unsigned int)current->pid, size, is_kernel_addr);
-		IONMSG("%s %s\n", __func__, ion_name);
-		return -EFAULT;
-	}
+	goto start_sync;
+
+user_sync_err:
+	if (user_pages)
+		kvfree(user_pages);
+	scnprintf(ion_name, 199,
+		  "CRDISPATCH_KEY(%s),(%d) sz %zx is_kernel_addr:%d",
+		  (*client->dbg_name) ?
+		  client->dbg_name : client->name,
+		  (unsigned int)current->pid, size, is_kernel_addr);
+	IONMSG("%s %s failed: %d\n", __func__, ion_name, ret);
+	return ret;
 
 start_sync:
 
@@ -305,7 +337,9 @@ start_sync:
 	default:
 		if (lock_vma) {
 			mmap_read_unlock(current->mm);
-			lock_vma = false;
+			for (i = 0; i < user_page_count; i++)
+				put_page(user_pages[i]);
+			kvfree(user_pages);
 		}
 		IONMSG("%s err type. (%d):clt(%s)cache(%d)\n",
 		       __func__, (unsigned int)current->pid,
@@ -316,6 +350,9 @@ start_sync:
 
 	if (lock_vma) {
 		mmap_read_unlock(current->mm);
+		for (i = 0; i < user_page_count; i++)
+			put_page(user_pages[i]);
+		kvfree(user_pages);
 		lock_vma = false;
 	}
 	__ion_cache_mmp_end(sync_type, size);
