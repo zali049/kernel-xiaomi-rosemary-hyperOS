@@ -27,7 +27,7 @@ bat_gm30: battery{
 /*	vboot voltage for gauge 0%*/
 	POWERON_SYSTEM_IBOOT = <(500)>;
 /*	power on system iboot*/
-	SHUTDOWN_GAUGE0_VOLTAGE = <(34000)>;
+	SHUTDOWN_GAUGE0_VOLTAGE = <(32500)>;
 /*	shutdown gauge 0% voltage*/
 	TEMPERATURE_T0 = <(50)>;
 /*	Battery temperature T0*/
