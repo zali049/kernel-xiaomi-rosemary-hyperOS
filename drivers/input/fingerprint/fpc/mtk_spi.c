@@ -314,7 +314,7 @@ static int freq_hold(int sec)
 	int i;
 
 	for (i = 0; i < cluster_num; i++) {
-		freq_to_set[i].min = 2301000;
+		freq_to_set[i].min = 2050000;
 		freq_to_set[i].max = -1;
 	}
 	if (atomic_read(&boosted) == 0) {

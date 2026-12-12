@@ -830,101 +830,16 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (copy_from_user(&gf_key, (struct gf_key *)arg, sizeof(struct gf_key))) {
 			gf_debug(ERR_LOG, "Failed to copy input key event from user to kernel\n");
 			retval = -EFAULT;
-			break;
 		}
-
-		if (GF_KEY_HOME == gf_key.key) {
-			key_input = KEY_KPENTER;
-		} else if (GF_KEY_POWER == gf_key.key) {
-			key_input = GF_KEY_INPUT_HOME;
-		} else if (GF_KEY_CAMERA == gf_key.key) {
-			key_input = GF_KEY_INPUT_CAMERA;
-		} else {
-			/* add special key define */
-			key_input = gf_key.key;
-		}
-		gf_debug(INFO_LOG, "%s: received key event[%d], key=%d, value=%d\n",
-				__func__, key_input, gf_key.key, gf_key.value);
-
-		if ((GF_KEY_POWER == gf_key.key || GF_KEY_CAMERA == gf_key.key) && (gf_key.value == 1)) {
-			input_report_key(gf_dev->input, key_input, 1);
-			input_sync(gf_dev->input);
-			input_report_key(gf_dev->input, key_input, 0);
-			input_sync(gf_dev->input);
-		}
-
-		if (GF_KEY_HOME == gf_key.key) {
-		    input_report_key(gf_dev->input, key_input, gf_key.value);
-		    input_sync(gf_dev->input);
-		}
-
+		/* Side power-button FP: ignore virtual key events so sensor does not act as always-on button */
 		break;
 
 	case GF_IOC_NAV_EVENT:
-	    gf_debug(ERR_LOG, "nav event");
 		if (copy_from_user(&nav_event, (gf_nav_event_t *)arg, sizeof(gf_nav_event_t))) {
 			gf_debug(ERR_LOG, "Failed to copy nav event from user to kernel\n");
 			retval = -EFAULT;
-			break;
 		}
-
-		switch (nav_event) {
-		    case GF_NAV_FINGER_DOWN:
-		    gf_debug(ERR_LOG, "nav finger down");
-			break;
-
-		    case GF_NAV_FINGER_UP:
-		    gf_debug(ERR_LOG, "nav finger up");
-			break;
-
-		    case GF_NAV_DOWN:
-			nav_input = GF_NAV_INPUT_DOWN;
-			gf_debug(ERR_LOG, "nav down");
-			break;
-
-		    case GF_NAV_UP:
-			nav_input = GF_NAV_INPUT_UP;
-			gf_debug(ERR_LOG, "nav up");
-			break;
-
-		    case GF_NAV_LEFT:
-			nav_input = GF_NAV_INPUT_LEFT;
-			gf_debug(ERR_LOG, "nav left");
-			break;
-
-		    case GF_NAV_RIGHT:
-			nav_input = GF_NAV_INPUT_RIGHT;
-			gf_debug(ERR_LOG, "nav right");
-			break;
-
-		    case GF_NAV_CLICK:
-			nav_input = GF_NAV_INPUT_CLICK;
-			gf_debug(ERR_LOG, "nav click");
-			break;
-
-		    case GF_NAV_HEAVY:
-			nav_input = GF_NAV_INPUT_HEAVY;
-			break;
-
-		    case GF_NAV_LONG_PRESS:
-			nav_input = GF_NAV_INPUT_LONG_PRESS;
-			break;
-
-		    case GF_NAV_DOUBLE_CLICK:
-			nav_input = GF_NAV_INPUT_DOUBLE_CLICK;
-			break;
-
-		    default:
-			gf_debug(INFO_LOG, "%s: not support nav event nav_event: %d ======\n", __func__, nav_event);
-			break;
-		}
-
-		if ((nav_event != GF_NAV_FINGER_DOWN) && (nav_event != GF_NAV_FINGER_UP)) {
-		    input_report_key(gf_dev->input, nav_input, 1);
-		    input_sync(gf_dev->input);
-		    input_report_key(gf_dev->input, nav_input, 0);
-		    input_sync(gf_dev->input);
-		}
+		/* Side power-button FP: ignore navigation touch events when unenrolled/idle */
 		break;
 
 	case GF_IOC_ENTER_SLEEP_MODE:

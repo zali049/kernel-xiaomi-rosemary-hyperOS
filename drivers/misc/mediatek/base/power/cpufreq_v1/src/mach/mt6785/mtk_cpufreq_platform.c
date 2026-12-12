@@ -612,22 +612,9 @@ unsigned int _mt_cpufreq_get_cpu_level(void)
 {
 	unsigned int lv = CPU_LEVEL_1;
 	int val = (get_devinfo_with_index(7) & 0xFF);
-	int efuse_ver = (get_devinfo_with_index(4));
 
-	if ((val == 0xA0) || (val == 0x05) || (val == 0x60) || (val == 0x06))
-		lv = CPU_LEVEL_1;
-	else if ((val == 0xC0) || (val == 0x03) || (val == 0x20)
-		|| (val == 0x04))
-		lv = CPU_LEVEL_0;
-
-	else if ((val == 0x80) || (val == 0x01) || (val == 0x40)
-		|| (val == 0x02))
-		lv = CPU_LEVEL_2;
-
+	/* Redmi Note 10S (rosemary) uses Helio G95 (MT6785T, 2.05GHz = CPU_LEVEL_1) */
 	turbo_flag = 0;
-
-	if (efuse_ver == 0x5200)
-		lv = CPU_LEVEL_0;
 
 	tag_pr_info("%d, %d, (%d, %d) efuse_val = 0x%x\n",
 		lv, turbo_flag, UP_SRATE, DOWN_SRATE, val);
